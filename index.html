@@ -99,9 +99,12 @@
     <button id="main">乗車する</button>
     <button class="ghost" id="demo">お手本を聞く</button>
   </div>
+  <div class="btns">
+    <button class="ghost" id="tonebtn" style="flex:1">🎙 発音チェック（録音して声調を評価）</button>
+  </div>
 </div>
 
-<p class="note">※ 音声認識はブラウザの機能（中国語 zh-CN）を使います。マイク許可が必要です。対応ブラウザ：Chrome / Edge / Safari。認識結果がそのまま車載LLMへの入力になる、という想定のゲームです。あわせて、リクエスト時は声を録音して声の高さ（ピッチ）の動きを解析し、9音節それぞれの声調が合っているかを発音スコアとして評価します（推定です）。発音が崩れると文字起こしが化けて、別の曲が流れます。曲名には中国語と拼音（ピンイン）を併記しています。</p>
+<p class="note">※ 音声認識はブラウザの機能（中国語 zh-CN）を使います。マイク許可が必要です。対応ブラウザ：Chrome / Edge / Safari。認識結果がそのまま車載LLMへの入力になる、という想定のゲームです。あわせて、リクエスト時は声を録音して声の高さ（ピッチ）の動きを解析し、9音節それぞれの声調が合っているかを発音スコアとして評価します（推定です）。発音が崩れると文字起こしが化けて、別の曲が流れます。曲名には中国語と拼音（ピンイン）を併記しています。iPhoneのマナーモード中はブラウザの音声が鳴らない仕様のため、お手本を聞くときはマナーモードの解除をお願いします。</p>
 
 <script>
 (function(){
@@ -415,7 +418,6 @@
       return;
     }
     if (listening) return;
-    if (stage === 'req') startCapture();
     recog = new SR();
     recog.lang = 'zh-CN';
     recog.interimResults = true;
@@ -425,12 +427,24 @@
     mainBtn.textContent = '🎤 聞き取り中…どうぞ';
     mainBtn.disabled = true;
     var finalText = '';
+    var wd = setTimeout(function(){
+      if (listening){
+        try { recog.abort(); } catch(e){}
+        listening = false;
+        mainBtn.classList.remove('listening');
+        mainBtn.disabled = false;
+        mainBtn.textContent = stage === 'wake' ? '🎤 你好，POPOと言う' : '🎤 リクエストを言う';
+        addMsg('sys', '⚠️ 認識がタイムアウトしました。Safariで開いているか、マイクが許可されているかご確認ください。');
+      }
+    }, 12000);
+    var clearWd = function(){ clearTimeout(wd); };
     recog.onresult = function(ev){
       for (var i = ev.resultIndex; i < ev.results.length; i++){
         if (ev.results[i].isFinal) finalText += ev.results[i][0].transcript;
       }
     };
     recog.onerror = function(ev){
+      clearWd();
       listening = false;
       mainBtn.classList.remove('listening');
       mainBtn.disabled = false;
@@ -442,6 +456,7 @@
       mainBtn.textContent = stage === 'wake' ? '🎤 你好，POPOと言う' : '🎤 リクエストを言う';
     };
     recog.onend = function(){
+      clearWd();
       listening = false;
       mainBtn.classList.remove('listening');
       mainBtn.disabled = false;
@@ -471,26 +486,56 @@
         tries++;
         triesEl.textContent = String(tries);
         var okReq = judge(finalText);
-        var songReq = okReq ? null : interpret(t);
         mainBtn.textContent = '🎤 リクエストを言う';
-        var finishReq = function(){
-          if (okReq){ win(); }
-          else {
-            addMsg('car', '好的，为您播放<span class="heard">《' + songReq.title + '》</span>。<br><span style="color:#9fb0bd;font-size:12px">（「' + finalText + '」と文字起こしされ、こう解釈されました）</span>');
-            playSong(songReq.title, songReq.artist, false, songReq.py);
-          }
-        };
-        stopCapture(function(blob){
-          if (blob && blob.arrayBuffer){
-            blob.arrayBuffer().then(function(ab){
-              analyzeTones(ab, function(res){ showToneEval(res); finishReq(); });
-            }).catch(function(){ showToneEval(null); finishReq(); });
-          } else { showToneEval(null); finishReq(); }
-        });
+        toneScoreEl.textContent = '';
+        toneEl.innerHTML = '<span>声調の評価は「発音チェック」ボタンで録音すると出ます</span>';
+        if (okReq){ win(); }
+        else {
+          var songReq = interpret(t);
+          addMsg('car', '好的，为您播放<span class="heard">《' + songReq.title + '》</span>。<br><span style="color:#9fb0bd;font-size:12px">（「' + finalText + '」と文字起こしされ、こう解釈されました）</span>');
+          playSong(songReq.title, songReq.artist, false, songReq.py);
+        }
       }
     };
     try { recog.start(); } catch(e){ listening = false; mainBtn.disabled = false; }
   }
+
+
+  var toneBtn = document.getElementById('tonebtn');
+  var toneRec = null, toneChunks = [], toneRecording = false, toneTimer = null;
+  function stopToneRec(){
+    clearTimeout(toneTimer);
+    if (toneRec && toneRec.state !== 'inactive'){ try { toneRec.stop(); } catch(e){} }
+  }
+  toneBtn.addEventListener('click', function(){
+    if (toneRecording){ stopToneRec(); return; }
+    if (!navigator.mediaDevices || !window.MediaRecorder){
+      addMsg('sys', '⚠️ このブラウザは録音に未対応です。');
+      return;
+    }
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function(stream){
+      toneChunks = [];
+      toneRec = new MediaRecorder(stream);
+      toneRec.ondataavailable = function(e){ if (e.data && e.data.size) toneChunks.push(e.data); };
+      toneRec.onstop = function(){
+        stream.getTracks().forEach(function(t){ t.stop(); });
+        toneRecording = false;
+        toneBtn.textContent = '🎙 発音チェック（録音して声調を評価）';
+        var blob = new Blob(toneChunks, { type: toneRec.mimeType || 'audio/webm' });
+        if (blob.arrayBuffer){
+          blob.arrayBuffer().then(function(ab){
+            analyzeTones(ab, function(res){ showToneEval(res); });
+          }).catch(function(){ showToneEval(null); });
+        } else showToneEval(null);
+      };
+      toneRec.start();
+      toneRecording = true;
+      toneBtn.textContent = '⏺ 録音中…「播放朋友的酒，小鱼DJ版」と言ってください（タップで終了）';
+      toneTimer = setTimeout(stopToneRec, 5000);
+    }).catch(function(){
+      addMsg('sys', '⚠️ マイクが許可されていません。ブラウザの設定で許可してください。');
+    });
+  });
 
   mainBtn.addEventListener('click', function(){
     if (!riding){ startRide(); return; }

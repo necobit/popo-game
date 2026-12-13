@@ -412,7 +412,7 @@
     toneEl.innerHTML = html;
   }
 
-  function listen(stage){
+  function listen(stage, isRetry){
     if (!SR){
       addMsg('sys', '⚠️ このブラウザは音声認識に未対応です。Chrome / Edge / Safari でお試しください。');
       return;
@@ -446,6 +446,14 @@
     };
     recog.onerror = function(ev){
       clearWd();
+      if ((ev.error === 'audio-capture' || ev.error === 'not-allowed') && stage === 'req' && !isRetry){
+        listening = false;
+        mainBtn.classList.remove('listening');
+        mainBtn.disabled = false;
+        mainBtn.textContent = '🎤 リクエストを言う';
+        setTimeout(function(){ if (riding && !listening) listen('req', true); }, 900);
+        return;
+      }
       listening = false;
       mainBtn.classList.remove('listening');
       mainBtn.disabled = false;
@@ -478,9 +486,15 @@
           stateEl.textContent = 'POPO起動済み';
           addMsg('car', '你好，我在。请说，您想听什么？<br><span style="color:#9fb0bd;font-size:12px">（通じました！そのまま続けてリクエストをどうぞ。自動で聞き取りが始まります）</span>');
           mainBtn.textContent = '🎤 リクエストを言う';
-          // 車の音声返事は出さない: iOSでは音声合成がオーディオを掴んで
-          // 直後の音声認識が無音になるため、テキスト返事のみで即聞き取りに入る
-          setTimeout(function(){ if (riding && !listening) listen('req'); }, 600);
+          // 音声返事を最後まで鳴らし、終了後に少し間を置いてからマイクに戻す
+          var goStarted = false;
+          var goListen = function(){
+            if (goStarted || !riding || listening) return;
+            goStarted = true;
+            setTimeout(function(){ if (riding && !listening) listen('req'); }, 700);
+          };
+          speak('你好，我在', goListen);
+          setTimeout(goListen, 5000);
         } else {
           addMsg('car', '……<br><span style="color:#9fb0bd;font-size:12px">（反応なし。「' + finalText + '」と聞き取られました）</span>');
           mainBtn.textContent = '🎤 你好，POPOと言う';

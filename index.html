@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>你好POPOチャレンジ｜朋友的酒を流せたら勝ち</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    background: #101418; color: #eef2f5; min-height: 100vh;
+    display: flex; flex-direction: column; align-items: center;
+    padding: 16px 14px 40px;
+  }
+  h1 { font-size: 20px; margin: 6px 0 2px; text-align: center; }
+  .sub { color: #9fb0bd; font-size: 13px; text-align: center; margin-bottom: 14px; line-height: 1.5; }
+  .car {
+    width: 100%; max-width: 460px; background: #1a2129; border: 1px solid #2c3844;
+    border-radius: 16px; padding: 14px; box-shadow: 0 8px 30px rgba(0,0,0,.45);
+  }
+  .hud { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .timer { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .timer.low { color: #ff6b5e; }
+  .stat { color: #9fb0bd; font-size: 13px; text-align: right; line-height: 1.5; }
+  .screen {
+    background: #0b0f13; border: 1px solid #2c3844; border-radius: 12px;
+    min-height: 190px; padding: 12px; display: flex; flex-direction: column; gap: 8px;
+    overflow-y: auto; max-height: 300px;
+  }
+  .msg { max-width: 88%; padding: 8px 11px; border-radius: 12px; font-size: 14px; line-height: 1.55; word-break: break-all; }
+  .msg.car { background: #22303d; align-self: flex-start; border-bottom-left-radius: 4px; }
+  .msg.me { background: #14532d; align-self: flex-end; border-bottom-right-radius: 4px; }
+  .msg.sys { background: transparent; color: #8fa3b3; align-self: center; font-size: 12px; text-align: center; }
+  .msg .heard { color: #ffd479; }
+  .player {
+    margin-top: 12px; background: #0b0f13; border: 1px solid #2c3844; border-radius: 12px;
+    padding: 12px; display: none;
+  }
+  .player.on { display: block; }
+  .player .title { font-size: 15px; font-weight: 700; }
+  .player .artist { color: #9fb0bd; font-size: 12px; margin: 2px 0 8px; }
+  .bar { height: 6px; background: #2c3844; border-radius: 3px; overflow: hidden; }
+  .bar > div { height: 100%; width: 0%; background: #ffb020; border-radius: 3px; }
+  .player.win .bar > div { background: #35d07f; }
+  .target {
+    margin-top: 12px; font-size: 14px; line-height: 1.7; color: #cfe3ee;
+    background: #141b22; border: 1px dashed #3a4a59; border-radius: 10px; padding: 10px 12px;
+  }
+  .target b { color: #ffd479; }
+  .parts { margin-top: 6px; font-size: 13px; }
+  .parts span { display: inline-block; margin: 2px 4px 2px 0; padding: 2px 8px; border-radius: 999px; background: #22303d; }
+  .parts span.ok { background: #14532d; }
+  .parts span.ng { background: #5b2320; }
+  .btns { display: flex; gap: 10px; margin-top: 14px; }
+  button {
+    flex: 1; padding: 14px 10px; font-size: 16px; font-weight: 700; border: none;
+    border-radius: 999px; cursor: pointer; color: #101418; background: #ffb020;
+  }
+  button:disabled { opacity: .35; cursor: default; }
+  button.ghost { background: #22303d; color: #eef2f5; flex: 0 0 108px; font-size: 13px; }
+  button.listening { background: #ff6b5e; animation: pulse 1s infinite; }
+  @keyframes pulse { 50% { opacity: .6; } }
+  .note { color: #71869a; font-size: 12px; margin-top: 14px; max-width: 460px; line-height: 1.6; }
+  .win-banner { display: none; text-align: center; margin-top: 14px; font-size: 22px; font-weight: 800; color: #35d07f; }
+  .win-banner.on { display: block; }
+  canvas#confetti { position: fixed; inset: 0; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="confetti"></canvas>
+<h1>🚕 你好POPOチャレンジ</h1>
+<p class="sub">ポニーAI風の車載AIに声で曲をリクエスト。<br>
+狙いの曲「朋友的酒（小鱼DJ版）」が流れたら勝ち。乗車時間は5分です。</p>
+
+<div class="car">
+  <div class="hud">
+    <div class="timer" id="timer">5:00</div>
+    <div class="stat">挑戦回数 <span id="tries">0</span> 回<br>状態：<span id="state">未乗車</span></div>
+  </div>
+  <div class="screen" id="screen">
+    <div class="msg sys">「乗車する」を押すと5分のタイマーが始まります。</div>
+  </div>
+  <div class="player" id="player">
+    <div class="title" id="ptitle">♪ ―</div>
+    <div class="artist" id="partist">―</div>
+    <div class="bar"><div id="pbar"></div></div>
+  </div>
+  <div class="win-banner" id="winbanner">🎉 勝ち！ 🎉</div>
+  <div class="target">
+    手順：①「你好，POPO」と呼ぶ → 車が返事をしたら<br>
+    ② <b>播放朋友的酒，小鱼DJ版</b> と言う<br>
+    <span style="color:#9fb0bd">bōfàng Péngyǒu de Jiǔ, Xiǎoyú DJ bǎn</span>
+    <div class="parts" id="parts"></div>
+  </div>
+  <div class="btns">
+    <button id="main">乗車する</button>
+    <button class="ghost" id="demo">お手本を聞く</button>
+  </div>
+</div>
+
+<p class="note">※ 音声認識はブラウザの機能（中国語 zh-CN）を使います。マイク許可が必要です。対応ブラウザ：Chrome / Edge / Safari。認識結果がそのまま車載LLMへの入力になる、という想定のゲームです。発音が崩れると文字起こしが化けて、別の曲が流れます。</p>
+
+<script>
+(function(){
+  var screen = document.getElementById('screen');
+  var timerEl = document.getElementById('timer');
+  var triesEl = document.getElementById('tries');
+  var stateEl = document.getElementById('state');
+  var mainBtn = document.getElementById('main');
+  var demoBtn = document.getElementById('demo');
+  var player = document.getElementById('player');
+  var ptitle = document.getElementById('ptitle');
+  var partist = document.getElementById('partist');
+  var pbar = document.getElementById('pbar');
+  var partsEl = document.getElementById('parts');
+  var winbanner = document.getElementById('winbanner');
+
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  var riding = false, awake = false, tries = 0, remain = 300, tick = null, playAnim = null;
+  var recog = null, listening = false;
+
+  function addMsg(cls, html){
+    var d = document.createElement('div');
+    d.className = 'msg ' + cls;
+    d.innerHTML = html;
+    screen.appendChild(d);
+    screen.scrollTop = screen.scrollHeight;
+    return d;
+  }
+  function speak(zh, done){
+    try {
+      var u = new SpeechSynthesisUtterance(zh);
+      u.lang = 'zh-CN'; u.rate = 0.92;
+      if (done) u.onend = done;
+      speechSynthesis.cancel();
+      speechSynthesis.speak(u);
+    } catch(e){ if (done) done(); }
+  }
+  function fmt(s){ return Math.floor(s/60) + ':' + ('0' + (s%60)).slice(-2); }
+
+  function startRide(){
+    riding = true; awake = false; tries = 0; remain = 300;
+    triesEl.textContent = '0';
+    timerEl.textContent = fmt(remain);
+    timerEl.classList.remove('low');
+    winbanner.classList.remove('on');
+    player.classList.remove('on','win');
+    partsEl.innerHTML = '';
+    screen.innerHTML = '';
+    stateEl.textContent = '乗車中';
+    addMsg('sys', '🚕 乗車しました。残り5分です。');
+    addMsg('car', '您好，我是POPO。有什么可以帮您？<br><span style="color:#9fb0bd;font-size:12px">（まず「你好，POPO」と呼んで起こしてください）</span>');
+    mainBtn.textContent = '🎤 你好，POPOと言う';
+    mainBtn.disabled = false;
+    clearInterval(tick);
+    tick = setInterval(function(){
+      remain--;
+      timerEl.textContent = fmt(Math.max(remain,0));
+      if (remain <= 60) timerEl.classList.add('low');
+      if (remain <= 0) gameOver();
+    }, 1000);
+  }
+
+  function gameOver(){
+    if (!riding) return;
+    riding = false;
+    clearInterval(tick);
+    stopPlay();
+    stateEl.textContent = '降車';
+    addMsg('sys', '⏰ 5分経過、降車です。挑戦回数 ' + tries + ' 回でした。');
+    mainBtn.textContent = 'もう一度乗車する';
+    mainBtn.disabled = false;
+  }
+
+  function win(){
+    riding = false;
+    clearInterval(tick);
+    stateEl.textContent = '到着（勝ち）';
+    playSong('朋友的酒', '李晓杰 · 小鱼DJ版', true);
+    addMsg('car', '好的，正在为您播放<span class="heard">《朋友的酒》小鱼DJ版</span>。');
+    addMsg('sys', '🎉 ' + fmt(300 - remain) + '、' + tries + '回目の挑戦で意図通りの曲が流れました！');
+    winbanner.classList.add('on');
+    mainBtn.textContent = 'もう一度乗車する';
+    mainBtn.disabled = false;
+    confetti();
+  }
+
+  function playSong(title, artist, isWin){
+    player.classList.add('on');
+    player.classList.toggle('win', !!isWin);
+    ptitle.textContent = '♪ ' + title;
+    partist.textContent = artist + '（再生中…）';
+    stopPlay();
+    var p = 0;
+    playAnim = setInterval(function(){
+      p += 1.2; if (p > 100) p = 0;
+      pbar.style.width = p + '%';
+    }, 100);
+  }
+  function stopPlay(){ if (playAnim) { clearInterval(playAnim); playAnim = null; } }
+
+  // 車載LLMの「解釈」: 化けた文字起こしから、なんとか解釈できる曲を選ぶ
+  var songbook = [
+    { key: ['小雨','小宇','小雨点'], title: '小雨', artist: '（雨つながりで解釈されました）' },
+    { key: ['钓鱼','钓
+...[truncated 6157 chars]

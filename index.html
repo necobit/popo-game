@@ -429,6 +429,7 @@
     var finalText = '';
     var wd = setTimeout(function(){
       if (listening){
+        recog._wdFired = true;
         try { recog.abort(); } catch(e){}
         listening = false;
         mainBtn.classList.remove('listening');
@@ -463,7 +464,7 @@
       if (!riding) return;
       var t = normalize(finalText);
       if (!t){
-        addMsg('sys', '（聞き取れませんでした。もう一度どうぞ）');
+        if (!recog._wdFired) addMsg('sys', '（聞き取れませんでした。もう一度どうぞ）');
         mainBtn.textContent = stage === 'wake' ? '🎤 你好，POPOと言う' : '🎤 リクエストを言う';
         return;
       }
@@ -477,14 +478,9 @@
           stateEl.textContent = 'POPO起動済み';
           addMsg('car', '你好，我在。请说，您想听什么？<br><span style="color:#9fb0bd;font-size:12px">（通じました！そのまま続けてリクエストをどうぞ。自動で聞き取りが始まります）</span>');
           mainBtn.textContent = '🎤 リクエストを言う';
-          var goStarted = false;
-          var goListen = function(){
-            if (goStarted || !riding || listening) return;
-            goStarted = true;
-            listen('req');
-          };
-          speak('你好，我在', goListen);
-          setTimeout(goListen, 2200);
+          // 車の音声返事は出さない: iOSでは音声合成がオーディオを掴んで
+          // 直後の音声認識が無音になるため、テキスト返事のみで即聞き取りに入る
+          setTimeout(function(){ if (riding && !listening) listen('req'); }, 600);
         } else {
           addMsg('car', '……<br><span style="color:#9fb0bd;font-size:12px">（反応なし。「' + finalText + '」と聞き取られました）</span>');
           mainBtn.textContent = '🎤 你好，POPOと言う';

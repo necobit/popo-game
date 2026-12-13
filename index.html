@@ -491,7 +491,7 @@
           var goListen = function(){
             if (goStarted || !riding || listening) return;
             goStarted = true;
-            setTimeout(function(){ if (riding && !listening) listen('req'); }, 700);
+            listen('req');
           };
           speak('你好，我在', goListen);
           setTimeout(goListen, 5000);

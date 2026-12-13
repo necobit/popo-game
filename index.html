@@ -127,10 +127,24 @@
     screen.scrollTop = screen.scrollHeight;
     return d;
   }
+  var zhVoice = null;
+  function pickZhVoice(){
+    try {
+      var vs = speechSynthesis.getVoices();
+      for (var i = 0; i < vs.length; i++){
+        if (vs[i].lang && vs[i].lang.replace('_','-').toLowerCase().indexOf('zh') === 0){ zhVoice = vs[i]; return; }
+      }
+    } catch(e){}
+  }
+  if ('speechSynthesis' in window){
+    pickZhVoice();
+    speechSynthesis.onvoiceschanged = pickZhVoice;
+  }
   function speak(zh, done){
     try {
       var u = new SpeechSynthesisUtterance(zh);
       u.lang = 'zh-CN'; u.rate = 0.92;
+      if (zhVoice) u.voice = zhVoice;
       if (done) u.onend = done;
       speechSynthesis.cancel();
       speechSynthesis.speak(u);
@@ -285,7 +299,9 @@
       }
       addMsg('me', finalText);
       if (stage === 'wake'){
-        var popo = /popo|婆婆|波波|泡泡|颇颇|破破|抱抱/i.test(finalText);
+        var rest = t.replace('你好', '');
+        var popo = /popo/i.test(finalText) || /(.)\1/.test(rest) ||
+          /婆|波|泡|宝|博|啵|泼|扑|跑|坡|摸|毛|猫|包|抱|暴|保|播/.test(rest);
         if (t.indexOf('你好') >= 0 && popo){
           awake = true;
           stateEl.textContent = 'POPO起動済み';
@@ -317,6 +333,10 @@
     listen(awake ? 'req' : 'wake');
   });
   demoBtn.addEventListener('click', function(){
+    pickZhVoice();
+    if (!zhVoice){
+      addMsg('sys', '⚠️ この端末で中国語の音声が見つかりませんでした。音声合成が既定の声で読むため、発音が中国語らしくならない場合があります。');
+    }
     speak('你好，POPO。播放朋友的酒，小鱼DJ版。');
     addMsg('sys', '🔊 お手本を再生しました：「你好，POPO。播放朋友的酒，小鱼DJ版。」');
   });

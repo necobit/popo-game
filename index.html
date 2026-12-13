@@ -475,9 +475,16 @@
         if (t.indexOf('你好') >= 0 && popo){
           awake = true;
           stateEl.textContent = 'POPO起動済み';
-          addMsg('car', '你好，我在。请说，您想听什么？<br><span style="color:#9fb0bd;font-size:12px">（通じました！続けてリクエストをどうぞ）</span>');
-          speak('你好，我在');
+          addMsg('car', '你好，我在。请说，您想听什么？<br><span style="color:#9fb0bd;font-size:12px">（通じました！そのまま続けてリクエストをどうぞ。自動で聞き取りが始まります）</span>');
           mainBtn.textContent = '🎤 リクエストを言う';
+          var goStarted = false;
+          var goListen = function(){
+            if (goStarted || !riding || listening) return;
+            goStarted = true;
+            listen('req');
+          };
+          speak('你好，我在', goListen);
+          setTimeout(goListen, 2200);
         } else {
           addMsg('car', '……<br><span style="color:#9fb0bd;font-size:12px">（反応なし。「' + finalText + '」と聞き取られました）</span>');
           mainBtn.textContent = '🎤 你好，POPOと言う';
@@ -494,6 +501,7 @@
           var songReq = interpret(t);
           addMsg('car', '好的，为您播放<span class="heard">《' + songReq.title + '》</span>。<br><span style="color:#9fb0bd;font-size:12px">（「' + finalText + '」と文字起こしされ、こう解釈されました）</span>');
           playSong(songReq.title, songReq.artist, false, songReq.py);
+          setTimeout(function(){ if (riding && awake && !listening) listen('req'); }, 1200);
         }
       }
     };

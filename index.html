@@ -98,7 +98,7 @@
   </div>
 </div>
 
-<p class="note">※ 音声認識はブラウザの機能（中国語 zh-CN）を使います。マイク許可が必要です。対応ブラウザ：Chrome / Edge / Safari。認識結果がそのまま車載LLMへの入力になる、という想定のゲームです。発音が崩れると文字起こしが化けて、別の曲が流れます。</p>
+<p class="note">※ 音声認識はブラウザの機能（中国語 zh-CN）を使います。マイク許可が必要です。対応ブラウザ：Chrome / Edge / Safari。認識結果がそのまま車載LLMへの入力になる、という想定のゲームです。発音が崩れると文字起こしが化けて、別の曲が流れます。曲名には中国語と拼音（ピンイン）を併記しています。</p>
 
 <script>
 (function(){
@@ -202,5 +202,152 @@
   // 車載LLMの「解釈」: 化けた文字起こしから、なんとか解釈できる曲を選ぶ
   var songbook = [
     { key: ['小雨','小宇','小雨点'], title: '小雨', py: 'Xiǎoyǔ', artist: '（雨つながりで解釈されました）' },
-    { key: ['钓鱼','钓
-...[truncated 6157 chars]
+    { key: ['钓鱼'], title: '钓鱼岛', py: 'Diàoyúdǎo', artist: '（地名として解釈されました）' },
+    { key: ['朋友的酒','朋友的酒水'], title: '朋友的酒', py: 'Péngyǒu de Jiǔ', artist: '李晓杰 · 原版（DJ版ではありません）' },
+    { key: ['九月九'], title: '九月九的酒', py: 'Jiǔyuè Jiǔ de Jiǔ', artist: '李进 · （酒つながりで解釈）' },
+    { key: ['朋友'], title: '朋友', py: 'Péngyou', artist: '周华健 · （酒が聞き取れませんでした）' },
+    { key: ['小鱼'], title: '小鱼', py: 'Xiǎoyú', artist: '（DJ版指定が聞き取れませんでした）' },
+    { key: ['酒干','酒干倘'], title: '酒干倘卖无', py: 'Jiǔ Gān Tǎng Mài Wú', artist: '苏芮 · （酒つながりで解釈）' },
+    { key: ['成都'], title: '成都', py: 'Chéngdū', artist: '赵雷 · （なぜか成都になりました）' },
+    { key: ['月亮'], title: '月亮代表我的心', py: 'Yuèliang Dàibiǎo Wǒ de Xīn', artist: '邓丽君 · （定番に化けました）' },
+    { key: ['苹果'], title: '小苹果', py: 'Xiǎo Píngguǒ', artist: '筷子兄弟 · （なぜか小苹果になりました）' },
+    { key: ['青花'], title: '青花瓷', py: 'Qīnghuā Cí', artist: '周杰伦 · （なぜか青花瓷になりました）' }
+  ];
+  function interpret(t){
+    for (var i = 0; i < songbook.length; i++){
+      for (var j = 0; j < songbook[i].key.length; j++){
+        if (t.indexOf(songbook[i].key[j]) >= 0) return songbook[i];
+      }
+    }
+    return { title: t, py: '', artist: '（車載LLMがそのままのタイトルで検索しました）' };
+  }
+
+  function normalize(t){
+    return (t || '').replace(/[\s。，、．,.！!？?：:；;]/g, '');
+  }
+
+  function judge(raw){
+    var t = normalize(raw);
+    var hasPlay = /播放|播/.test(t);
+    var hasSong = t.indexOf('朋友的酒') >= 0;
+    var hasFish = t.indexOf('小鱼') >= 0;
+    var hasDJ = /DJ/i.test(t) || t.indexOf('迪杰') >= 0 || t.indexOf('低街') >= 0;
+    var parts = [
+      ['播放', hasPlay], ['朋友的酒', hasSong], ['小鱼', hasFish], ['DJ版', hasDJ]
+    ];
+    partsEl.innerHTML = parts.map(function(p){
+      return '<span class="' + (p[1] ? 'ok' : 'ng') + '">' + (p[1] ? '✓ ' : '✗ ') + p[0] + '</span>';
+    }).join('');
+    return hasPlay && hasSong && hasFish && hasDJ;
+  }
+
+  function listen(stage){
+    if (!SR){
+      addMsg('sys', '⚠️ このブラウザは音声認識に未対応です。Chrome / Edge / Safari でお試しください。');
+      return;
+    }
+    if (listening) return;
+    recog = new SR();
+    recog.lang = 'zh-CN';
+    recog.interimResults = true;
+    recog.maxAlternatives = 1;
+    listening = true;
+    mainBtn.classList.add('listening');
+    mainBtn.textContent = '🎤 聞き取り中…どうぞ';
+    mainBtn.disabled = true;
+    var finalText = '';
+    recog.onresult = function(ev){
+      for (var i = ev.resultIndex; i < ev.results.length; i++){
+        if (ev.results[i].isFinal) finalText += ev.results[i][0].transcript;
+      }
+    };
+    recog.onerror = function(ev){
+      listening = false;
+      mainBtn.classList.remove('listening');
+      mainBtn.disabled = false;
+      if (ev.error === 'not-allowed'){
+        addMsg('sys', '⚠️ マイクが許可されていません。ブラウザの設定で許可してください。');
+      } else if (ev.error !== 'aborted') {
+        addMsg('sys', '⚠️ 認識エラー（' + ev.error + '）。もう一度どうぞ。');
+      }
+      mainBtn.textContent = stage === 'wake' ? '🎤 你好，POPOと言う' : '🎤 リクエストを言う';
+    };
+    recog.onend = function(){
+      listening = false;
+      mainBtn.classList.remove('listening');
+      mainBtn.disabled = false;
+      if (!riding) return;
+      var t = normalize(finalText);
+      if (!t){
+        addMsg('sys', '（聞き取れませんでした。もう一度どうぞ）');
+        mainBtn.textContent = stage === 'wake' ? '🎤 你好，POPOと言う' : '🎤 リクエストを言う';
+        return;
+      }
+      addMsg('me', finalText);
+      if (stage === 'wake'){
+        var popo = /popo|婆婆|波波|泡泡|颇颇|破破|抱抱/i.test(finalText);
+        if (t.indexOf('你好') >= 0 && popo){
+          awake = true;
+          stateEl.textContent = 'POPO起動済み';
+          addMsg('car', '你好，我在。请说，您想听什么？<br><span style="color:#9fb0bd;font-size:12px">（通じました！続けてリクエストをどうぞ）</span>');
+          speak('你好，我在');
+          mainBtn.textContent = '🎤 リクエストを言う';
+        } else {
+          addMsg('car', '……<br><span style="color:#9fb0bd;font-size:12px">（反応なし。「' + finalText + '」と聞き取られました）</span>');
+          mainBtn.textContent = '🎤 你好，POPOと言う';
+        }
+      } else {
+        tries++;
+        triesEl.textContent = String(tries);
+        if (judge(finalText)){
+          win();
+        } else {
+          var song = interpret(t);
+          addMsg('car', '好的，为您播放<span class="heard">《' + song.title + '》</span>。<br><span style="color:#9fb0bd;font-size:12px">（「' + finalText + '」と文字起こしされ、こう解釈されました）</span>');
+          playSong(song.title, song.artist, false, song.py);
+          mainBtn.textContent = '🎤 リクエストを言う';
+        }
+      }
+    };
+    try { recog.start(); } catch(e){ listening = false; mainBtn.disabled = false; }
+  }
+
+  mainBtn.addEventListener('click', function(){
+    if (!riding){ startRide(); return; }
+    listen(awake ? 'req' : 'wake');
+  });
+  demoBtn.addEventListener('click', function(){
+    speak('你好，POPO。播放朋友的酒，小鱼DJ版。');
+    addMsg('sys', '🔊 お手本を再生しました：「你好，POPO。播放朋友的酒，小鱼DJ版。」');
+  });
+
+  function confetti(){
+    var cv = document.getElementById('confetti');
+    var ctx = cv.getContext('2d');
+    cv.width = innerWidth; cv.height = innerHeight;
+    var ps = [];
+    var colors = ['#ffb020','#35d07f','#4db2ff','#ff6b5e','#ffd479'];
+    for (var i = 0; i < 120; i++){
+      ps.push({ x: Math.random()*cv.width, y: -20 - Math.random()*cv.height*0.4,
+        w: 5+Math.random()*6, h: 8+Math.random()*8,
+        vy: 2+Math.random()*3.5, vx: -1+Math.random()*2,
+        r: Math.random()*Math.PI, vr: -0.1+Math.random()*0.2,
+        c: colors[i % colors.length] });
+    }
+    var start = Date.now();
+    (function frame(){
+      ctx.clearRect(0,0,cv.width,cv.height);
+      ps.forEach(function(p){
+        p.y += p.vy; p.x += p.vx; p.r += p.vr;
+        ctx.save(); ctx.translate(p.x,p.y); ctx.rotate(p.r);
+        ctx.fillStyle = p.c; ctx.fillRect(-p.w/2,-p.h/2,p.w,p.h);
+        ctx.restore();
+      });
+      if (Date.now() - start < 3500) requestAnimationFrame(frame);
+      else ctx.clearRect(0,0,cv.width,cv.height);
+    })();
+  }
+})();
+</script>
+</body>
+</html>

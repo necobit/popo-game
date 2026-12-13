@@ -135,6 +135,24 @@
     screen.scrollTop = screen.scrollHeight;
     return d;
   }
+
+  var replyAudio = new Audio('reply.mp3');
+  var sampleAudio = new Audio('sample.mp3');
+  function playClip(a){
+    return new Promise(function(res){
+      var done = false;
+      var fin = function(){ if (done) return; done = true; res(); };
+      a.onended = fin;
+      a.onerror = fin;
+      setTimeout(fin, 6000);
+      try {
+        a.currentTime = 0;
+        var p = a.play();
+        if (p && p.catch) p.catch(fin);
+      } catch(e){ fin(); }
+    });
+  }
+
   var zhVoice = null;
   function pickZhVoice(){
     try {
@@ -486,14 +504,14 @@
           stateEl.textContent = 'POPO起動済み';
           addMsg('car', '你好，我在。请说，您想听什么？<br><span style="color:#9fb0bd;font-size:12px">（通じました！そのまま続けてリクエストをどうぞ。自動で聞き取りが始まります）</span>');
           mainBtn.textContent = '🎤 リクエストを言う';
-          // 音声返事を最後まで鳴らし、終了後に少し間を置いてからマイクに戻す
+          // 音声返事（実音声ファイル）を最後まで鳴らし、終わった瞬間にマイクに戻す
           var goStarted = false;
           var goListen = function(){
             if (goStarted || !riding || listening) return;
             goStarted = true;
             listen('req');
           };
-          speak('你好，我在', goListen);
+          playClip(replyAudio).then(goListen);
           setTimeout(goListen, 5000);
         } else {
           addMsg('car', '……<br><span style="color:#9fb0bd;font-size:12px">（反応なし。「' + finalText + '」と聞き取られました）</span>');
@@ -560,11 +578,7 @@
     listen(awake ? 'req' : 'wake');
   });
   demoBtn.addEventListener('click', function(){
-    pickZhVoice();
-    if (!zhVoice){
-      addMsg('sys', '⚠️ この端末で中国語の音声が見つかりませんでした。音声合成が既定の声で読むため、発音が中国語らしくならない場合があります。');
-    }
-    speak('你好，POPO。播放朋友的酒，小鱼DJ版。');
+    playClip(sampleAudio);
     addMsg('sys', '🔊 お手本を再生しました：「你好，POPO。播放朋友的酒，小鱼DJ版。」');
   });
 

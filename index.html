@@ -61,6 +61,7 @@
   button.listening { background: #ff6b5e; animation: pulse 1s infinite; }
   @keyframes pulse { 50% { opacity: .6; } }
   .note { color: #71869a; font-size: 12px; margin-top: 14px; max-width: 460px; line-height: 1.6; }
+  .tonescore { margin-top: 6px; font-size: 14px; font-weight: 700; color: #ffd479; }
   .win-banner { display: none; text-align: center; margin-top: 14px; font-size: 22px; font-weight: 800; color: #35d07f; }
   .win-banner.on { display: block; }
   canvas#confetti { position: fixed; inset: 0; pointer-events: none; }
@@ -91,6 +92,8 @@
     ② <b>播放朋友的酒，小鱼DJ版</b> と言う<br>
     <span style="color:#9fb0bd">bōfàng Péngyǒu de Jiǔ, Xiǎoyú DJ bǎn</span>
     <div class="parts" id="parts"></div>
+    <div class="tonescore" id="tonescore"></div>
+    <div class="parts" id="tone"></div>
   </div>
   <div class="btns">
     <button id="main">乗車する</button>
@@ -98,7 +101,7 @@
   </div>
 </div>
 
-<p class="note">※ 音声認識はブラウザの機能（中国語 zh-CN）を使います。マイク許可が必要です。対応ブラウザ：Chrome / Edge / Safari。認識結果がそのまま車載LLMへの入力になる、という想定のゲームです。発音が崩れると文字起こしが化けて、別の曲が流れます。曲名には中国語と拼音（ピンイン）を併記しています。</p>
+<p class="note">※ 音声認識はブラウザの機能（中国語 zh-CN）を使います。マイク許可が必要です。対応ブラウザ：Chrome / Edge / Safari。認識結果がそのまま車載LLMへの入力になる、という想定のゲームです。あわせて、リクエスト時は声を録音して声の高さ（ピッチ）の動きを解析し、9音節それぞれの声調が合っているかを発音スコアとして評価します（推定です）。発音が崩れると文字起こしが化けて、別の曲が流れます。曲名には中国語と拼音（ピンイン）を併記しています。</p>
 
 <script>
 (function(){
@@ -113,6 +116,8 @@
   var partist = document.getElementById('partist');
   var pbar = document.getElementById('pbar');
   var partsEl = document.getElementById('parts');
+  var toneEl = document.getElementById('tone');
+  var toneScoreEl = document.getElementById('tonescore');
   var winbanner = document.getElementById('winbanner');
 
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -160,6 +165,8 @@
     winbanner.classList.remove('on');
     player.classList.remove('on','win');
     partsEl.innerHTML = '';
+    toneEl.innerHTML = '';
+    toneScoreEl.textContent = '';
     screen.innerHTML = '';
     stateEl.textContent = '乗車中';
     addMsg('sys', '🚕 乗車しました。残り5分です。');
@@ -255,12 +262,160 @@
     return hasPlay && hasSong && hasFish && hasDJ;
   }
 
+
+  var EXPECTED = [
+    ['播','bō',1],['放','fàng',4],['朋','péng',2],['友','yǒu',3],['的','de',0],
+    ['酒','jiǔ',3],['小','xiǎo',3],['鱼','yú',2],['版','bǎn',3]
+  ];
+
+  var mediaRec = null, audioChunks = [], capturing = false;
+  function startCapture(){
+    audioChunks = []; capturing = false;
+    if (!navigator.mediaDevices || !window.MediaRecorder) return;
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function(stream){
+      try {
+        mediaRec = new MediaRecorder(stream);
+        mediaRec.ondataavailable = function(e){ if (e.data && e.data.size) audioChunks.push(e.data); };
+        mediaRec.start();
+        capturing = true;
+      } catch(e){ stream.getTracks().forEach(function(t){ t.stop(); }); }
+    }).catch(function(){});
+  }
+  function stopCapture(cb){
+    if (mediaRec && capturing){
+      mediaRec.onstop = function(){
+        mediaRec.stream.getTracks().forEach(function(t){ t.stop(); });
+        capturing = false;
+        cb(new Blob(audioChunks, { type: mediaRec.mimeType || 'audio/webm' }));
+      };
+      try { mediaRec.stop(); } catch(e){ cb(null); }
+    } else cb(null);
+  }
+
+  function analyzeTones(buf, cb){
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      var ac = new AC();
+      ac.decodeAudioData(buf, function(ab){
+        cb(toneFromSamples(ab.getChannelData(0), ab.sampleRate));
+        if (ac.close) ac.close();
+      }, function(){ cb(null); });
+    } catch(e){ cb(null); }
+  }
+
+  function toneFromSamples(data, sr){
+    var target = 16000, ratio = Math.max(1, Math.floor(sr / target));
+    var n = Math.floor(data.length / ratio), ds = new Float32Array(n);
+    for (var i = 0; i < n; i++) ds[i] = data[i * ratio];
+    var frame = 512, hop = 256, frames = [];
+    var minLag = Math.floor(target / 420), maxLag = Math.ceil(target / 60);
+    for (var st = 0; st + frame <= n; st += hop){
+      var rms = 0, j, v;
+      for (j = 0; j < frame; j++){ v = ds[st + j]; rms += v * v; }
+      rms = Math.sqrt(rms / frame);
+      if (rms < 0.015){ frames.push(0); continue; }
+      var best = -1, bestLag = 0, lag, k, a, b, c, e1, e2, nc;
+      for (lag = minLag; lag <= maxLag; lag++){
+        c = 0; e1 = 0; e2 = 0;
+        for (k = 0; k < frame - lag; k++){ a = ds[st + k]; b = ds[st + k + lag]; c += a * b; e1 += a * a; e2 += b * b; }
+        nc = c / Math.sqrt(e1 * e2 + 1e-9);
+        if (nc > best){ best = nc; bestLag = lag; }
+      }
+      frames.push(best > 0.45 ? target / bestLag : 0);
+    }
+    var voiced = [];
+    for (var i2 = 0; i2 < frames.length; i2++) if (frames[i2] > 0) voiced.push(frames[i2]);
+    if (voiced.length < 9) return null;
+    var sorted = voiced.slice().sort(function(x, y){ return x - y; });
+    var med = sorted[Math.floor(sorted.length / 2)];
+    var runs = [], cur = null, f;
+    for (f = 0; f < frames.length; f++){
+      if (frames[f] > 0){ if (!cur) cur = { s: f, e: f }; else cur.e = f; }
+      else if (cur){ if (f - cur.e > 3){ runs.push(cur); cur = null; } }
+    }
+    if (cur) runs.push(cur);
+    runs = runs.filter(function(r){ return r.e - r.s >= 2; });
+    var segs;
+    if (runs.length >= 4 && runs.length <= 14){
+      segs = runs.map(function(r){ return [r.s, r.e]; });
+      while (segs.length > 9){
+        var mi = 0, mg = 1e9, m, g;
+        for (m = 0; m < segs.length - 1; m++){ g = segs[m + 1][0] - segs[m][1]; if (g < mg){ mg = g; mi = m; } }
+        segs[mi][1] = segs[mi + 1][1]; segs.splice(mi + 1, 1);
+      }
+      while (segs.length < 9){
+        var li = 0, ll = -1, q, L;
+        for (q = 0; q < segs.length; q++){ L = segs[q][1] - segs[q][0]; if (L > ll){ ll = L; li = q; } }
+        var s0 = segs[li][0], s1 = segs[li][1], mid = Math.floor((s0 + s1) / 2);
+        segs.splice(li, 1, [s0, mid], [mid + 1, s1]);
+      }
+    } else {
+      var first = -1, last = -1, g2;
+      for (g2 = 0; g2 < frames.length; g2++){ if (frames[g2] > 0){ if (first < 0) first = g2; last = g2; } }
+      if (first < 0) return null;
+      segs = [];
+      var span = (last - first + 1) / 9, w;
+      for (w = 0; w < 9; w++) segs.push([Math.round(first + span * w), Math.round(first + span * (w + 1)) - 1]);
+    }
+    function stOf(fr){ return 12 * Math.log(fr / med) / Math.log(2); }
+    function avg(arr){ var s2 = 0, y; for (y = 0; y < arr.length; y++) s2 += arr[y]; return s2 / arr.length; }
+    var templates = { 1: [1.5, 0, 0], 2: [0, 3.5, 0], 3: [-1.5, 0.5, -2], 4: [0.5, -4, 0], 0: [-2.5, 0, 0] };
+    var out = [], si;
+    for (si = 0; si < 9; si++){
+      var vals = [], x;
+      for (x = segs[si][0]; x <= segs[si][1]; x++) if (frames[x] > 0) vals.push(stOf(frames[x]));
+      if (vals.length < 2){ out.push({ tone: -1 }); continue; }
+      var third = Math.max(1, Math.floor(vals.length / 3));
+      var f1 = avg(vals.slice(0, third)), f2 = avg(vals.slice(third, third * 2)), f3 = avg(vals.slice(third * 2));
+      var level = avg(vals), slope = f3 - f1, dip = f2 - (f1 + f3) / 2;
+      var bestT = 1, bestD = 1e9, tk;
+      for (tk in templates){
+        var tp = templates[tk];
+        var d = (level - tp[0]) * (level - tp[0]) + (slope - tp[1]) * (slope - tp[1]) * 0.7 + (dip - tp[2]) * (dip - tp[2]) * 0.7;
+        if (d < bestD){ bestD = d; bestT = parseInt(tk, 10); }
+      }
+      out.push({ tone: bestT });
+    }
+    var match = 0, z;
+    for (z = 0; z < 9; z++){
+      var exp = EXPECTED[z][2], got = out[z].tone;
+      var okk = (exp === 0) ? (got === 0 || got === 3 || got === -1) : (got === exp);
+      out[z].ok = okk;
+      if (okk) match++;
+    }
+    return { segs: out, score: Math.round(match / 9 * 100) };
+  }
+
+  function toneName(tn){
+    if (tn === -1) return '判定不能';
+    if (tn === 0) return '軽声';
+    return '第' + tn + '声';
+  }
+  function showToneEval(res){
+    if (!res){
+      toneScoreEl.textContent = '';
+      toneEl.innerHTML = '<span>声調評価：録音を解析できませんでした（マイク録音が別途必要です）</span>';
+      return;
+    }
+    var rank = res.score >= 90 ? 'S' : res.score >= 75 ? 'A' : res.score >= 60 ? 'B' : 'C';
+    toneScoreEl.textContent = '発音スコア ' + res.score + ' 点（ランク ' + rank + '）― 声の高さの動きから9音節の声調を判定';
+    var html = '', i;
+    for (i = 0; i < 9; i++){
+      var e = EXPECTED[i], g = res.segs[i];
+      var label = e[0] + ' ' + e[1] + ' ' + toneName(e[2]);
+      var mark = g.ok ? ' ✓' : ' ✗→' + toneName(g.tone) + 'と判定';
+      html += '<span class="' + (g.ok ? 'ok' : 'ng') + '">' + label + mark + '</span>';
+    }
+    toneEl.innerHTML = html;
+  }
+
   function listen(stage){
     if (!SR){
       addMsg('sys', '⚠️ このブラウザは音声認識に未対応です。Chrome / Edge / Safari でお試しください。');
       return;
     }
     if (listening) return;
+    if (stage === 'req') startCapture();
     recog = new SR();
     recog.lang = 'zh-CN';
     recog.interimResults = true;
@@ -315,14 +470,23 @@
       } else {
         tries++;
         triesEl.textContent = String(tries);
-        if (judge(finalText)){
-          win();
-        } else {
-          var song = interpret(t);
-          addMsg('car', '好的，为您播放<span class="heard">《' + song.title + '》</span>。<br><span style="color:#9fb0bd;font-size:12px">（「' + finalText + '」と文字起こしされ、こう解釈されました）</span>');
-          playSong(song.title, song.artist, false, song.py);
-          mainBtn.textContent = '🎤 リクエストを言う';
-        }
+        var okReq = judge(finalText);
+        var songReq = okReq ? null : interpret(t);
+        mainBtn.textContent = '🎤 リクエストを言う';
+        var finishReq = function(){
+          if (okReq){ win(); }
+          else {
+            addMsg('car', '好的，为您播放<span class="heard">《' + songReq.title + '》</span>。<br><span style="color:#9fb0bd;font-size:12px">（「' + finalText + '」と文字起こしされ、こう解釈されました）</span>');
+            playSong(songReq.title, songReq.artist, false, songReq.py);
+          }
+        };
+        stopCapture(function(blob){
+          if (blob && blob.arrayBuffer){
+            blob.arrayBuffer().then(function(ab){
+              analyzeTones(ab, function(res){ showToneEval(res); finishReq(); });
+            }).catch(function(){ showToneEval(null); finishReq(); });
+          } else { showToneEval(null); finishReq(); }
+        });
       }
     };
     try { recog.start(); } catch(e){ listening = false; mainBtn.disabled = false; }

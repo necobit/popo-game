@@ -176,7 +176,7 @@
     riding = false;
     clearInterval(tick);
     stateEl.textContent = '到着（勝ち）';
-    playSong('朋友的酒', '李晓杰 · 小鱼DJ版', true);
+    playSong('朋友的酒', '李晓杰 · 小鱼DJ版', true, 'Péngyǒu de Jiǔ');
     addMsg('car', '好的，正在为您播放<span class="heard">《朋友的酒》小鱼DJ版</span>。');
     addMsg('sys', '🎉 ' + fmt(300 - remain) + '、' + tries + '回目の挑戦で意図通りの曲が流れました！');
     winbanner.classList.add('on');
@@ -185,10 +185,10 @@
     confetti();
   }
 
-  function playSong(title, artist, isWin){
+  function playSong(title, artist, isWin, py){
     player.classList.add('on');
     player.classList.toggle('win', !!isWin);
-    ptitle.textContent = '♪ ' + title;
+    ptitle.textContent = '♪ ' + title + (py ? '（' + py + '）' : '');
     partist.textContent = artist + '（再生中…）';
     stopPlay();
     var p = 0;
@@ -201,6 +201,6 @@
 
   // 車載LLMの「解釈」: 化けた文字起こしから、なんとか解釈できる曲を選ぶ
   var songbook = [
-    { key: ['小雨','小宇','小雨点'], title: '小雨', artist: '（雨つながりで解釈されました）' },
+    { key: ['小雨','小宇','小雨点'], title: '小雨', py: 'Xiǎoyǔ', artist: '（雨つながりで解釈されました）' },
     { key: ['钓鱼','钓
 ...[truncated 6157 chars]
